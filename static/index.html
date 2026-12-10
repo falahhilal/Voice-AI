@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AwaazDesk | Appointment Operations</title>
+<style>
+:root{font-family:Inter,Segoe UI,Arial,sans-serif;color:#202124;background:#f5f6f8}
+*{box-sizing:border-box}body{margin:0}.shell{max-width:1180px;margin:auto;padding:28px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:24px}
+h1{font-size:25px;margin:0}small,.muted{color:#68707c}.tag{font-size:12px;border:1px solid #d9dde3;padding:6px 9px;border-radius:20px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:18px}
+.card{background:white;border:1px solid #e5e7eb;border-radius:12px;padding:18px}
+.stat{font-size:27px;font-weight:650;margin-top:8px}
+.layout{display:grid;grid-template-columns:1.3fr 1fr;gap:16px}
+h2{font-size:17px;margin:0 0 14px}.appointment{padding:13px 0;border-top:1px solid #edf0f2;display:flex;justify-content:space-between;gap:12px}
+button{background:#202124;color:white;border:0;border-radius:8px;padding:9px 13px;cursor:pointer}
+button.secondary{background:#eef0f3;color:#202124}button:disabled{opacity:.5}
+input{width:100%;padding:11px;border:1px solid #d8dce2;border-radius:8px;margin:7px 0 10px}
+.chat{height:280px;overflow:auto;background:#fafafa;border:1px solid #eceff2;border-radius:8px;padding:12px;margin-bottom:10px}
+.msg{margin:8px 0;line-height:1.45}.you{color:#394f79}.agent{color:#236849}
+.actions{display:flex;gap:8px}.actions input{margin:0;flex:1}.status{font-size:12px;color:#68707c}
+@media(max-width:760px){.layout{grid-template-columns:1fr}.stats{grid-template-columns:1fr}.shell{padding:16px}}
+</style>
+</head>
+<body><div class="shell">
+<header><div><h1>AwaazDesk</h1><small>Urdu-English appointment operations</small></div><span class="tag">DEMO WORKSPACE</span></header>
+<section class="stats">
+<div class="card"><small>Total appointments</small><div class="stat" id="total">-</div></div>
+<div class="card"><small>Confirmed</small><div class="stat" id="confirmed">-</div></div>
+<div class="card"><small>Pending</small><div class="stat" id="pending">-</div></div>
+</section>
+<div class="layout">
+<section class="card"><h2>Appointments</h2><div id="appointments" class="muted">Loading...</div></section>
+<section class="card">
+<h2>Conversation simulator</h2><p class="muted">Choose an appointment, then test Urdu-English customer messages. This is a text simulator, not live audio.</p>
+<label class="status" for="appointmentId">Appointment</label><select id="appointmentId" style="width:100%;padding:10px;border:1px solid #d8dce2;border-radius:8px;margin:7px 0 12px"></select>
+<div class="chat" id="chat"><div class="muted">Start with: "Jee, mujhe appointment ka time confirm karna tha."</div></div>
+<div class="actions"><input id="message" placeholder="Type a customer message..."><button id="send">Send</button></div>
+<p class="status" id="status">Demo mode</p>
+</section>
+</div></div>
+<script>
+let appointments=[];
+const $=id=>document.getElementById(id);
+function addMessage(who,text){const d=document.createElement('div');d.className='msg '+(who==='You'?'you':'agent');const b=document.createElement('b');b.textContent=who+': ';const s=document.createElement('span');s.textContent=text;d.append(b,s);$('chat').append(d);$('chat').scrollTop=$('chat').scrollHeight;}
+async function load(){
+ const r=await fetch('/api/appointments');appointments=await r.json();
+ $('total').textContent=appointments.length;
+ $('confirmed').textContent=appointments.filter(x=>x.status==='confirmed').length;
+ $('pending').textContent=appointments.filter(x=>x.status==='pending').length;
+ $('appointments').replaceChildren();
+ $('appointmentId').replaceChildren();
+ appointments.forEach(a=>{
+  const row=document.createElement('div');row.className='appointment';
+  const left=document.createElement('div');const name=document.createElement('b');name.textContent=a.customer_name;
+  const info=document.createElement('div');info.className='status';info.textContent=a.service+' · '+new Date(a.appointment_at).toLocaleString();
+  left.append(name,info);const right=document.createElement('div');right.className='status';right.textContent=a.status;
+  row.append(left,right);$('appointments').append(row);
+  const opt=document.createElement('option');opt.value=a.id;opt.textContent='#'+a.id+' · '+a.customer_name;$('appointmentId').append(opt);
+ });
+}
+$('send').onclick=async()=>{
+ const message=$('message').value.trim();const id=$('appointmentId').value;if(!message||!id)return;
+ $('message').value='';addMessage('You',message);$('send').disabled=true;$('status').textContent='Processing...';
+ try{const r=await fetch(`/api/conversations/${id}/turn`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message})});
+ const data=await r.json();if(!r.ok)throw new Error(data.detail||'Request failed');
+ addMessage('AwaazDesk',data.reply);$('status').textContent='Intent: '+data.intent+(data.action_result?' · Action: '+data.action_result.status:'');
+ await load();
+ }catch(e){$('status').textContent=e.message;}finally{$('send').disabled=false;}
+};
+$('message').addEventListener('keydown',e=>{if(e.key==='Enter')$('send').click()});
+load();
+</script></body></html>

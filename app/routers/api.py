@@ -1,0 +1,60 @@
+from datetime import date, datetime, time, timedelta
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+from app.database import get_db
+from app.models import Appointment, CallLog
+from app.schemas import AppointmentCreate, AppointmentOut, RescheduleRequest, TurnRequest
+from app.services.scheduling import (create_appointment, reschedule_appointment,
+                                     cancel_appointment, slot_is_available, SchedulingError)
+from app.services.conversation import generate_turn
+
+router = APIRouter(prefix="/api")
+
+@router.get("/appointments", response_model=list[AppointmentOut])
+def list_appointments(db: Session = Depends(get_db)):
+    return db.query(Appointment).order_by(Appointment.appointment_at).all()
+
+@router.get("/availability")
+def availability(day: date = Query(...), db: Session = Depends(get_db)):
+    slots = []
+    for hour in [9, 10, 11, 12, 14, 15, 16]:
+        candidate = datetime.combine(day, time(hour, 0))
+        slots.append({"time": candidate.isoformat(), "available": slot_is_available(db, candidate)})
+    return {"date": day.isoformat(), "slots": slots}
+
+@router.post("/appointments", response_model=AppointmentOut, status_code=201)
+def book(payload: AppointmentCreate, db: Session = Depends(get_db)):
+    try:
+        return create_appointment(db, payload)
+    except SchedulingError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+@router.patch("/appointments/{appointment_id}/reschedule", response_model=AppointmentOut)
+def reschedule(appointment_id: int, payload: RescheduleRequest, db: Session = Depends(get_db)):
+    try:
+        return reschedule_appointment(db, appointment_id, payload.appointment_at)
+    except SchedulingError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+@router.post("/appointments/{appointment_id}/cancel", response_model=AppointmentOut)
+def cancel(appointment_id: int, reason: str = "", db: Session = Depends(get_db)):
+    try:
+        return cancel_appointment(db, appointment_id, reason)
+    except SchedulingError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+@router.post("/conversations/{appointment_id}/turn")
+def conversation_turn(appointment_id: int, payload: TurnRequest, db: Session = Depends(get_db)):
+    try:
+        return generate_turn(db, appointment_id, payload.message)
+    except SchedulingError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+@router.get("/calls")
+def list_calls(db: Session = Depends(get_db)):
+    return [
+        {"id": c.id, "appointment_id": c.appointment_id, "customer_name": c.customer_name,
+         "outcome": c.outcome, "language": c.language, "transcript": c.transcript,
+         "created_at": c.created_at.isoformat()}
+        for c in db.query(CallLog).order_by(CallLog.created_at.desc()).all()
+    ]
