@@ -64,6 +64,25 @@ def conversation_turn(appointment_id: int, payload: TurnRequest, db: Session = D
         raise HTTPException(status_code=404, detail=str(exc))
 
 
+@router.get("/conversations/{appointment_id}/history")
+def conversation_history(appointment_id: int, db: Session = Depends(get_db)):
+    appointment = db.get(Appointment, appointment_id)
+    if not appointment:
+        raise HTTPException(status_code=404, detail="Appointment not found.")
+    calls = (db.query(CallLog)
+             .filter_by(appointment_id=appointment_id)
+             .order_by(CallLog.id.asc())
+             .all())
+    return {
+        "appointment_id": appointment_id,
+        "customer_name": appointment.customer_name,
+        "messages": [
+            {"transcript": call.transcript or "", "outcome": call.outcome}
+            for call in calls
+        ],
+    }
+
+
 @router.get("/calls")
 def list_calls(db: Session = Depends(get_db)):
     return [
@@ -82,7 +101,6 @@ def list_calls(db: Session = Depends(get_db)):
 
 @router.get("/voice/config")
 def voice_config():
-    """Expose browser voice support and configured LLM provider, never API keys."""
     provider = settings.llm_provider.strip().lower()
     if provider == "gemini" and settings.gemini_api_key:
         active_provider = "gemini"
@@ -96,9 +114,9 @@ def voice_config():
         active_provider = "openai"
     else:
         active_provider = "local fallback"
-
     return {
         "llm_provider": active_provider,
+        "llm_configured": active_provider != "local fallback",
         "browser_voice": "Web Speech API",
         "voice_note": "Speech recognition and speech synthesis depend on browser and device support.",
     }

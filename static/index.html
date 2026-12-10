@@ -17,16 +17,14 @@ button{background:#202124;color:white;border:0;border-radius:8px;padding:9px 13p
 button.secondary{background:#eef0f3;color:#202124}button:disabled{opacity:.5}
 input,select{width:100%;padding:11px;border:1px solid #d8dce2;border-radius:8px;margin:7px 0 10px}
 .chat{height:270px;overflow:auto;background:#fafafa;border:1px solid #eceff2;border-radius:8px;padding:12px;margin-bottom:10px}
-.msg{margin:8px 0;line-height:1.45}.you{color:#394f79}.agent{color:#236849}
+.msg{margin:8px 0;line-height:1.45;white-space:pre-wrap}.you{color:#394f79}.agent{color:#236849}
 .actions{display:flex;gap:8px}.actions input{margin:0;flex:1}.status{font-size:12px;color:#68707c}
 .voice-panel{border:1px solid #e5e7eb;border-radius:9px;padding:12px;margin:12px 0;background:#fcfcfd}
 .voice-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .voice-controls select{width:auto;min-width:130px;margin:0}
 .voice-note{font-size:12px;color:#68707c;margin:9px 0 0;line-height:1.5}
 @media(max-width:760px){.layout{grid-template-columns:1fr}.stats{grid-template-columns:1fr}.shell{padding:16px}}
-</style>
-</head>
-<body><div class="shell">
+</style></head><body><div class="shell">
 <header><div><h1>AwaazDesk</h1><small>Urdu-English appointment operations</small></div><span class="tag">VOICE DEMO</span></header>
 <section class="stats">
 <div class="card"><small>Total appointments</small><div class="stat" id="total">-</div></div>
@@ -36,105 +34,127 @@ input,select{width:100%;padding:11px;border:1px solid #d8dce2;border-radius:8px;
 <div class="layout">
 <section class="card"><h2>Appointments</h2><div id="appointments" class="muted">Loading...</div></section>
 <section class="card">
-<h2>AI conversation desk</h2>
-<p class="muted">Talk or type to test the Urdu-English appointment assistant.</p>
-<label class="status" for="appointmentId">Appointment</label>
+<h2>AI conversation desk</h2><p class="muted">Each appointment has its own saved conversation.</p>
+<label class="status" for="appointmentId">Select customer / appointment</label>
 <select id="appointmentId"></select>
-<div class="voice-panel">
-  <div class="voice-controls">
-    <button id="startVoice">Start speaking</button>
-    <button id="stopVoice" class="secondary" disabled>Stop</button>
-    <select id="speechLanguage" aria-label="Speech recognition language">
-      <option value="ur-PK">Urdu (Pakistan)</option>
-      <option value="en-US">English</option>
-    </select>
-  </div>
-  <p class="voice-note" id="voiceStatus">Voice availability is checked by your browser. Chrome desktop is recommended. Speech recognition may send audio to the browser's speech service.</p>
-</div>
-<div class="chat" id="chat"><div class="muted">Try: "Jee, mujhe appointment ka time confirm karna tha."</div></div>
+<div class="voice-panel"><div class="voice-controls">
+<button id="startVoice">Start speaking</button><button id="stopVoice" class="secondary" disabled>Stop</button>
+<select id="speechLanguage" aria-label="Speech recognition language">
+<option value="ur-PK">Urdu (Pakistan)</option><option value="en-US">English</option>
+</select></div>
+<p class="voice-note" id="voiceStatus">Browser speech recognition support varies. Chrome desktop is recommended.</p></div>
+<div class="chat" id="chat"><div class="muted">Select an appointment to load its conversation.</div></div>
 <div class="actions"><input id="message" placeholder="Type a customer message..."><button id="send">Send</button></div>
 <p class="status" id="status">Checking AI provider...</p>
-</section>
-</div></div>
+</section></div></div>
 <script>
 let appointments=[];
 const $=id=>document.getElementById(id);
 const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
-let recognition=null, listening=false, speaking=false;
+let recognition=null,listening=false,activeAppointmentId=null;
 function addMessage(who,text){const d=document.createElement('div');d.className='msg '+(who==='You'?'you':'agent');const b=document.createElement('b');b.textContent=who+': ';const s=document.createElement('span');s.textContent=text;d.append(b,s);$('chat').append(d);$('chat').scrollTop=$('chat').scrollHeight;}
-function setVoiceStatus(text){$('voiceStatus').textContent=text;}
+function parseTranscript(transcript){
+ for(const line of transcript.split('\n')){
+  if(line.startsWith('Customer: '))addMessage('You',line.slice(10));
+  else if(line.startsWith('Agent: '))addMessage('AwaazDesk',line.slice(7));
+ }
+}
+async function loadHistory(id){
+ activeAppointmentId=String(id||'');
+ $('chat').replaceChildren();
+ if(!id){$('chat').textContent='No appointment selected.';return;}
+ $('chat').textContent='Loading this customer’s conversation...';
+ try{
+  const r=await fetch(`/api/conversations/${id}/history`);const data=await r.json();
+  $('chat').replaceChildren();
+  let hasMessages=false;
+  for(const call of data.messages||[]){if(call.transcript){parseTranscript(call.transcript);hasMessages=true;}}
+  if(!hasMessages){const empty=document.createElement('div');empty.className='muted';empty.textContent='No messages yet for this appointment. Start a conversation.';$('chat').append(empty);}
+ }catch(e){$('chat').textContent='Could not load conversation history.';}
+}
 async function load(){
+ const selected=$('appointmentId').value;
  const r=await fetch('/api/appointments');appointments=await r.json();
  $('total').textContent=appointments.length;
  $('confirmed').textContent=appointments.filter(x=>x.status==='confirmed').length;
  $('pending').textContent=appointments.filter(x=>x.status==='pending').length;
- $('appointments').replaceChildren();$('appointmentId').replaceChildren();
+ $('appointments').replaceChildren();
+ const selector=$('appointmentId');selector.replaceChildren();
  appointments.forEach(a=>{
   const row=document.createElement('div');row.className='appointment';
   const left=document.createElement('div');const name=document.createElement('b');name.textContent=a.customer_name;
   const info=document.createElement('div');info.className='status';info.textContent=a.service+' · '+new Date(a.appointment_at).toLocaleString();
   left.append(name,info);const right=document.createElement('div');right.className='status';right.textContent=a.status;
   row.append(left,right);$('appointments').append(row);
-  const opt=document.createElement('option');opt.value=a.id;opt.textContent='#'+a.id+' · '+a.customer_name;$('appointmentId').append(opt);
+  const opt=document.createElement('option');opt.value=a.id;opt.textContent='#'+a.id+' · '+a.customer_name;selector.append(opt);
  });
+ if(appointments.length){
+  const stillExists=appointments.some(a=>String(a.id)===String(selected));
+  selector.value=stillExists?selected:String(appointments[0].id);
+  await loadHistory(selector.value);
+ }else{await loadHistory(null);}
 }
 function speak(text){
- if(!('speechSynthesis' in window)){setVoiceStatus('Speech output is not supported by this browser.');return;}
+ if(!('speechSynthesis'in window))return;
  window.speechSynthesis.cancel();
- const utterance=new SpeechSynthesisUtterance(text);
- const lang=$('speechLanguage').value;
- utterance.lang=lang==='ur-PK'?'ur-PK':'en-US';
- utterance.rate=0.94;
- utterance.onstart=()=>{speaking=true;};
- utterance.onend=()=>{speaking=false;};
- window.speechSynthesis.speak(utterance);
+ const u=new SpeechSynthesisUtterance(text);
+ const selectedLanguage=$('speechLanguage').value;
+ // Browser voices differ. Ask for Urdu or English based on selected input language.
+ u.lang=selectedLanguage==='ur-PK'?'ur-PK':'en-US';u.rate=.94;
+ window.speechSynthesis.speak(u);
 }
 async function sendMessage(message){
  const id=$('appointmentId').value;if(!message||!id)return;
- addMessage('You',message);$('send').disabled=true;$('status').textContent='Processing with AI...';
+ if(String(id)!==activeAppointmentId)await loadHistory(id);
+ addMessage('You',message);$('send').disabled=true;$('status').textContent='Processing...';
  try{
   const r=await fetch(`/api/conversations/${id}/turn`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message})});
   const data=await r.json();if(!r.ok)throw new Error(data.detail||'Request failed');
   addMessage('AwaazDesk',data.reply);
-  $('status').textContent='Intent: '+data.intent+(data.action_result?' · Action: '+data.action_result.status:'');
+  if(data.provider_error){
+   $('status').textContent='LLM unavailable: showing fallback response. Check the server terminal, API key, model name and quota.';
+  }else{$('status').textContent='AI provider: '+data.provider+' · Intent: '+data.intent+(data.action_result?' · Action: '+data.action_result.status:'');}
   speak(data.reply);
-  await load();
+  await loadAppointmentsOnly();
  }catch(e){$('status').textContent=e.message;}
  finally{$('send').disabled=false;}
 }
-$('send').onclick=()=>{const message=$('message').value.trim();$('message').value='';sendMessage(message);};
+async function loadAppointmentsOnly(){
+ const r=await fetch('/api/appointments');appointments=await r.json();
+ $('total').textContent=appointments.length;
+ $('confirmed').textContent=appointments.filter(x=>x.status==='confirmed').length;
+ $('pending').textContent=appointments.filter(x=>x.status==='pending').length;
+}
+$('appointmentId').addEventListener('change',e=>loadHistory(e.target.value));
+$('send').onclick=()=>{const m=$('message').value.trim();$('message').value='';sendMessage(m);};
 $('message').addEventListener('keydown',e=>{if(e.key==='Enter')$('send').click();});
 $('startVoice').onclick=()=>{
- if(!SpeechRecognition){setVoiceStatus('Speech recognition is not available. Try Google Chrome on desktop, or use the text box.');return;}
+ if(!SpeechRecognition){$('voiceStatus').textContent='Speech recognition unavailable. Please use the text box.';return;}
  if(recognition){try{recognition.stop();}catch(e){}}
- recognition=new SpeechRecognition();
- recognition.lang=$('speechLanguage').value;
- recognition.continuous=false;
- recognition.interimResults=true;
- let finalText='';
- recognition.onstart=()=>{listening=true;$('startVoice').disabled=true;$('stopVoice').disabled=false;setVoiceStatus('Listening... speak naturally.');};
- recognition.onresult=(event)=>{
+ recognition=new SpeechRecognition();recognition.lang=$('speechLanguage').value;
+ recognition.continuous=false;recognition.interimResults=true;let finalText='';
+ recognition.onstart=()=>{listening=true;$('startVoice').disabled=true;$('stopVoice').disabled=false;$('voiceStatus').textContent='Listening...';};
+ recognition.onresult=e=>{
   let interim='';
-  for(let i=event.resultIndex;i<event.results.length;i++){
-   const text=event.results[i][0].transcript;
-   if(event.results[i].isFinal)finalText+=text+' ';else interim+=text;
+  for(let i=e.resultIndex;i<e.results.length;i++){
+   const t=e.results[i][0].transcript;
+   if(e.results[i].isFinal)finalText+=t+' ';else interim+=t;
   }
-  setVoiceStatus(finalText?'Recognized: '+finalText:'Hearing: '+interim);
+  $('voiceStatus').textContent=finalText?'Recognized: '+finalText:'Hearing: '+interim;
  };
- recognition.onerror=(event)=>{setVoiceStatus('Speech recognition issue: '+event.error+'. You can type your message instead.');};
+ recognition.onerror=e=>$('voiceStatus').textContent='Speech recognition issue: '+e.error+'. You can type instead.';
  recognition.onend=()=>{
   listening=false;$('startVoice').disabled=false;$('stopVoice').disabled=true;
-  const message=finalText.trim();
-  if(message){$('message').value='';sendMessage(message);}
-  else if(!speaking)setVoiceStatus('Voice input stopped. Press Start speaking to try again.');
+  const text=finalText.trim();if(text)sendMessage(text);
+  else $('voiceStatus').textContent='Stopped. Press Start speaking to try again.';
  };
  recognition.start();
 };
 $('stopVoice').onclick=()=>{if(recognition&&listening)recognition.stop();};
 (async()=>{
- if(!SpeechRecognition)setVoiceStatus('Speech recognition is unavailable in this browser. The text simulator still works.');
- try{const r=await fetch('/api/voice/config');const c=await r.json();$('status').textContent='LLM provider: '+c.llm_provider+' · Voice: '+c.browser_voice;}
+ if(!SpeechRecognition)$('voiceStatus').textContent='Voice input unsupported in this browser. Text chat is available.';
+ try{const r=await fetch('/api/voice/config');const c=await r.json();$('status').textContent='LLM provider: '+c.llm_provider+(c.llm_configured?' (configured)':' (not configured)');}
  catch(e){$('status').textContent='Could not load provider status.';}
+ await load();
 })();
-load();
 </script></body></html>
