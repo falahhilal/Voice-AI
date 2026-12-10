@@ -1,131 +1,55 @@
-# AwaazDesk — Urdu-English AI Appointment Agent
+# AwaazDesk
 
-A portfolio project demonstrating a real-time, Urdu-English conversational agent for appointment booking and management. The initial demo scenario is an appointment desk for a clinic or service business. It handles administrative scheduling only; it does not provide medical advice.
+AwaazDesk is a portfolio project for an Urdu-English AI appointment desk. It demonstrates appointment operations, conversational intent handling, call transcripts, and a browser-based voice interface.
 
-## What is included
+## Part 1 + Part 2
 
-- FastAPI application with appointment, availability, call and conversation endpoints.
-- Scheduling tools with server-side validation and explicit confirmation before mutations.
-- SQLite by default; PostgreSQL configuration included.
-- A browser dashboard for appointments, call outcomes and a text-based conversation simulator.
-- Urdu-English conversation instructions and structured intent handling.
-- Tests for booking, rescheduling, cancellation and availability conflicts.
-- A Pipecat integration guide and worker adapter starting point for Deepgram STT, OpenAI and ElevenLabs TTS.
+Part 1 provides the FastAPI application, appointment database, scheduling endpoints, conversation simulator, and tests.
 
-**Honesty about the current MVP:** the API, database workflow and browser simulator are runnable. The Pipecat real-time audio worker is an integration starting point, not a verified end-to-end audio implementation. Complete the provider setup and validate audio transport/turn-taking against the installed Pipecat version before claiming live voice support.
+Part 2 adds:
+- Groq and Gemini LLM provider configuration (Groq is the default).
+- An LLM provider status endpoint.
+- Browser microphone input through the Web Speech API.
+- Browser speech output through speech synthesis.
+- Urdu (Pakistan) and English speech-recognition language selection.
 
-## Architecture
+The browser voice layer is a prototype. It is not telephony, not a full-duplex streaming pipeline, and not a Pipecat/Deepgram/ElevenLabs implementation.
 
-```text
-Browser dashboard / future phone transport
-              |
-       FastAPI application
-              |
-    Conversation orchestrator
-       |               |
- Intent + state     Scheduling tools
-       |               |
-       +-------+-------+
-               |
-          SQLAlchemy
-               |
-      SQLite / PostgreSQL
-
-Future live audio path:
-Microphone/telephony -> Pipecat -> Deepgram STT
-                    -> OpenAI conversation -> ElevenLabs TTS
-                    -> Pipecat -> browser/telephony
-```
-
-## Quick start (Windows PowerShell)
-
-1. Install Python 3.11 or newer.
-2. Open this folder in VS Code.
-3. Create and activate a virtual environment:
+## Windows setup
 
 ```powershell
-py -3.12 -m venv .venv
+python -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-```
-
-4. Create your environment file:
-
-```powershell
 Copy-Item .env.example .env
 ```
 
-5. Start the API:
+Add a Groq or Gemini API key to `.env`, then run:
 
 ```powershell
 uvicorn app.main:app --reload
 ```
 
-6. Open `http://127.0.0.1:8000` for the dashboard and `http://127.0.0.1:8000/docs` for the API docs.
+Open http://127.0.0.1:8000 and API docs at http://127.0.0.1:8000/docs.
 
-The app uses SQLite and seeded demo appointments by default. No API keys are needed for the text simulator.
+For detailed provider and voice setup, see `docs/FREE_LLM_AND_VOICE_SETUP.md`.
 
-## Configure an LLM
-
-Add an OpenAI API key to `.env`:
-
-```env
-OPENAI_API_KEY=your_key_here
-OPENAI_MODEL=gpt-4o-mini
-```
-
-The conversation service uses the LLM when a key is present. Without one, it uses a deterministic demo mode so the scheduling workflow can still be tested.
-
-## Run tests
+## Tests
 
 ```powershell
-pytest -q
+python -m pytest -q
 ```
 
-## API overview
+## Environment variables
 
-- `GET /api/appointments`
-- `GET /api/availability?date=2026-12-12`
-- `POST /api/appointments`
-- `PATCH /api/appointments/{appointment_id}/reschedule`
-- `POST /api/appointments/{appointment_id}/cancel`
-- `POST /api/conversations/{appointment_id}/turn`
-- `GET /api/calls`
+- `LLM_PROVIDER`: `groq` or `gemini`
+- `GROQ_API_KEY`, `GROQ_MODEL`
+- `GEMINI_API_KEY`, `GEMINI_MODEL`
+- `BUSINESS_NAME`, `BUSINESS_TIMEZONE`
 
-See `/docs` for request and response schemas.
+The app falls back to deterministic local responses when no provider key is configured or the selected provider is temporarily unavailable.
 
-## Safety and correctness design
+## Important
 
-- The LLM never writes directly to the database.
-- Scheduling changes are performed by deterministic backend services.
-- A booking or reschedule requires a specific slot and explicit user agreement.
-- Availability is checked again at mutation time to prevent double booking.
-- The assistant must not invent prices, opening hours or availability.
-- Human handoff is available when the user asks for a person or the request is unclear.
-- Use synthetic customer data in demos. Do not upload real patient/customer data.
-
-## Live voice integration
-
-Read `docs/VOICE_INTEGRATION.md` before adding provider credentials. The intended stack is:
-
-- Pipecat: streaming pipeline orchestration and transport
-- Deepgram: speech recognition
-- OpenAI: conversational reasoning and structured intent
-- ElevenLabs: speech synthesis
-- FastAPI: application logic and scheduling tools
-
-Do not claim a latency target or Urdu speech accuracy until you have measured it on a representative test set.
-
-## Suggested next milestones
-
-1. Validate Urdu-English transcription with real consented sample recordings.
-2. Finish Pipecat transport integration and browser/telephony audio path.
-3. Add barge-in, interruption cancellation and silence handling.
-4. Add a 100-case conversation evaluation set.
-5. Measure median and p95 end-of-user-turn-to-first-audio latency.
-6. Add authentication, tenant isolation and audit logging before any real deployment.
-
-## Project positioning
-
-Independent portfolio project inspired by appointment-management workflows. Not affiliated with Pukaar or any other company.
+Use fictional data only. The assistant handles administrative scheduling only and must not provide medical advice. Never commit `.env`.
