@@ -10,7 +10,7 @@ from app.routers.api import router
 
 Base.metadata.create_all(bind=engine)
 app = FastAPI(title=settings.app_name, version="0.1.0",
-              description="Urdu-English AI appointment scheduling agent.")
+              description="Urdu-English appointment scheduling service.")
 app.include_router(router)
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

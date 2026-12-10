@@ -35,23 +35,18 @@ If no supported key is configured, the app uses its deterministic local fallback
 
 ## Voice mode
 
-The dashboard uses the browser's Web Speech API:
-- Speech recognition converts the user's voice into text.
-- The text is sent to the AwaazDesk FastAPI backend and processed by the selected LLM.
-- Browser speech synthesis reads the assistant's reply aloud.
-
-This keeps the initial voice demo free of separate speech API credentials. Browser voice support and Urdu voice quality vary by browser, operating system, and installed voices. Chrome desktop is recommended. Speech recognition may transmit audio to the browser vendor's speech service; do not use real customer or sensitive personal data in this demo.
-
-This is a browser-based voice prototype. It is not a telephony system, does not place or receive phone calls, and is not yet a Pipecat/Deepgram/ElevenLabs streaming pipeline. The microphone recognition is a single-turn browser interaction rather than a full-duplex, low-latency audio stream.
+Streaming voice uses Pipecat SmallWebRTC, Deepgram STT, and ElevenLabs TTS.
+Configure their environment variables and start the separate runner using the
+steps in [VOICE_INTEGRATION.md](VOICE_INTEGRATION.md). The text conversation
+desk remains available without speech credentials.
 
 ## Verify
 
 1. Start the app with `uvicorn app.main:app --reload`.
 2. Open http://127.0.0.1:8000.
-3. Check the status line for the selected LLM provider.
+3. Check the status line for the selected conversation provider.
 4. Select an appointment.
-5. Press **Start speaking**, speak a short test message, and wait for the response.
-6. If speech recognition is unavailable, type into the message box.
+5. For text, enter a message and select **Send**. For voice, configure the services and start the Pipecat runner.
 7. Run `python -m pytest -q`.
 
 ## Privacy and demo safety

@@ -34,24 +34,20 @@ input,select{width:100%;padding:11px;border:1px solid #d8dce2;border-radius:8px;
 <div class="layout">
 <section class="card"><h2>Appointments</h2><div id="appointments" class="muted">Loading...</div></section>
 <section class="card">
-<h2>AI conversation desk</h2><p class="muted">Each appointment has its own saved conversation.</p>
+<h2>Conversation desk</h2><p class="muted">Each appointment has its own saved conversation.</p>
 <label class="status" for="appointmentId">Select customer / appointment</label>
 <select id="appointmentId"></select>
 <div class="voice-panel"><div class="voice-controls">
-<button id="startVoice">Start speaking</button><button id="stopVoice" class="secondary" disabled>Stop</button>
-<select id="speechLanguage" aria-label="Speech recognition language">
-<option value="ur-PK">Urdu (Pakistan)</option><option value="en-US">English</option>
-</select></div>
-<p class="voice-note" id="voiceStatus">Browser speech recognition support varies. Chrome desktop is recommended.</p></div>
+<button id="startVoice" disabled>Start voice</button><button id="stopVoice" class="secondary" disabled>Stop</button>
+</div><p class="voice-note" id="voiceStatus">Checking voice service settings…</p></div>
 <div class="chat" id="chat"><div class="muted">Select an appointment to load its conversation.</div></div>
 <div class="actions"><input id="message" placeholder="Type a customer message..."><button id="send">Send</button></div>
-<p class="status" id="status">Checking AI provider...</p>
+<p class="status" id="status">Checking conversation provider…</p>
 </section></div></div>
 <script>
 let appointments=[];
 const $=id=>document.getElementById(id);
-const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
-let recognition=null,listening=false,activeAppointmentId=null;
+let voiceClient=null,activeAppointmentId=null,historyTimer=null;
 function addMessage(who,text){const d=document.createElement('div');d.className='msg '+(who==='You'?'you':'agent');const b=document.createElement('b');b.textContent=who+': ';const s=document.createElement('span');s.textContent=text;d.append(b,s);$('chat').append(d);$('chat').scrollTop=$('chat').scrollHeight;}
 function parseTranscript(transcript){
  for(const line of transcript.split('\n')){
@@ -94,15 +90,6 @@ async function load(){
   await loadHistory(selector.value);
  }else{await loadHistory(null);}
 }
-function speak(text){
- if(!('speechSynthesis'in window))return;
- window.speechSynthesis.cancel();
- const u=new SpeechSynthesisUtterance(text);
- const selectedLanguage=$('speechLanguage').value;
- // Browser voices differ. Ask for Urdu or English based on selected input language.
- u.lang=selectedLanguage==='ur-PK'?'ur-PK':'en-US';u.rate=.94;
- window.speechSynthesis.speak(u);
-}
 async function sendMessage(message){
  const id=$('appointmentId').value;if(!message||!id)return;
  if(String(id)!==activeAppointmentId)await loadHistory(id);
@@ -112,10 +99,12 @@ async function sendMessage(message){
   const data=await r.json();if(!r.ok)throw new Error(data.detail||'Request failed');
   addMessage('AwaazDesk',data.reply);
   if(data.provider_error){
-   $('status').textContent='LLM unavailable: showing fallback response. Check the server terminal, API key, model name and quota.';
-  }else{$('status').textContent='AI provider: '+data.provider+' · Intent: '+data.intent+(data.action_result?' · Action: '+data.action_result.status:'');}
-  speak(data.reply);
+   $('status').textContent='Conversation provider unavailable; using local response.';
+  }else{$('status').textContent='Conversation provider: '+data.provider+' · Intent: '+data.intent+(data.action_result?' · Action: '+data.action_result.status:'');}
   await loadAppointmentsOnly();
+  if(data.action_result?.status==='success'&&data.intent==='book'){
+   const newId=String(data.action_result.appointment_id);await load();$('appointmentId').value=newId;await loadHistory(newId);
+  }
  }catch(e){$('status').textContent=e.message;}
  finally{$('send').disabled=false;}
 }
@@ -125,36 +114,39 @@ async function loadAppointmentsOnly(){
  $('confirmed').textContent=appointments.filter(x=>x.status==='confirmed').length;
  $('pending').textContent=appointments.filter(x=>x.status==='pending').length;
 }
-$('appointmentId').addEventListener('change',e=>loadHistory(e.target.value));
+$('appointmentId').addEventListener('change',async e=>{await stopVoice();await loadHistory(e.target.value);});
 $('send').onclick=()=>{const m=$('message').value.trim();$('message').value='';sendMessage(m);};
 $('message').addEventListener('keydown',e=>{if(e.key==='Enter')$('send').click();});
-$('startVoice').onclick=()=>{
- if(!SpeechRecognition){$('voiceStatus').textContent='Speech recognition unavailable. Please use the text box.';return;}
- if(recognition){try{recognition.stop();}catch(e){}}
- recognition=new SpeechRecognition();recognition.lang=$('speechLanguage').value;
- recognition.continuous=false;recognition.interimResults=true;let finalText='';
- recognition.onstart=()=>{listening=true;$('startVoice').disabled=true;$('stopVoice').disabled=false;$('voiceStatus').textContent='Listening...';};
- recognition.onresult=e=>{
-  let interim='';
-  for(let i=e.resultIndex;i<e.results.length;i++){
-   const t=e.results[i][0].transcript;
-   if(e.results[i].isFinal)finalText+=t+' ';else interim+=t;
-  }
-  $('voiceStatus').textContent=finalText?'Recognized: '+finalText:'Hearing: '+interim;
- };
- recognition.onerror=e=>$('voiceStatus').textContent='Speech recognition issue: '+e.error+'. You can type instead.';
- recognition.onend=()=>{
-  listening=false;$('startVoice').disabled=false;$('stopVoice').disabled=true;
-  const text=finalText.trim();if(text)sendMessage(text);
-  else $('voiceStatus').textContent='Stopped. Press Start speaking to try again.';
- };
- recognition.start();
+async function stopVoice(){
+ if(historyTimer){clearInterval(historyTimer);historyTimer=null;}
+ if(voiceClient){try{await voiceClient.disconnect();}catch(e){}voiceClient=null;}
+ $('startVoice').disabled=false;$('stopVoice').disabled=true;
+}
+$('startVoice').onclick=async()=>{
+ const id=$('appointmentId').value;if(!id)return;
+ $('startVoice').disabled=true;$('voiceStatus').textContent='Connecting to voice service…';
+ try{
+  if(!window.PipecatClient||!window.SmallWebRTCTransport)throw new Error('Voice client could not be loaded.');
+  voiceClient=new window.PipecatClient({transport:new window.SmallWebRTCTransport(),enableMic:true,enableCam:false,
+   callbacks:{onConnected:()=>{$('voiceStatus').textContent='Voice session connected. Speak naturally; you can interrupt.';$('stopVoice').disabled=false;},onDisconnected:()=>{$('voiceStatus').textContent='Voice session ended.';$('startVoice').disabled=false;$('stopVoice').disabled=true;},onError:e=>{$('voiceStatus').textContent='Voice connection issue: '+(e?.message||'please try again.');}}});
+  await voiceClient.startBotAndConnect({endpoint:voiceUrl,requestData:{transport:'webrtc',appointment_id:Number(id)}});
+  historyTimer=setInterval(()=>{if(String($('appointmentId').value)===activeAppointmentId)loadHistory(id);},1800);
+  $('stopVoice').disabled=false;
+ }catch(e){$('voiceStatus').textContent='Voice service unavailable: '+(e.message||'check the server settings.');$('startVoice').disabled=false;voiceClient=null;}
 };
-$('stopVoice').onclick=()=>{if(recognition&&listening)recognition.stop();};
+$('stopVoice').onclick=stopVoice;
+let voiceUrl='';
 (async()=>{
- if(!SpeechRecognition)$('voiceStatus').textContent='Voice input unsupported in this browser. Text chat is available.';
- try{const r=await fetch('/api/voice/config');const c=await r.json();$('status').textContent='LLM provider: '+c.llm_provider+(c.llm_configured?' (configured)':' (not configured)');}
+ try{const r=await fetch('/api/voice/config');const c=await r.json();voiceUrl=c.voice_url;$('status').textContent='Conversation provider: '+c.llm_provider+(c.llm_configured?' (configured)':' (not configured)');
+  if(c.voice_configured){$('startVoice').disabled=false;$('voiceStatus').textContent='Streaming voice is configured: Deepgram STT and ElevenLabs speech.';}
+  else $('voiceStatus').textContent='Voice is not configured. Set Deepgram and ElevenLabs credentials and configure Groq or Gemini. Text conversation remains available.';
+ }
  catch(e){$('status').textContent='Could not load provider status.';}
  await load();
 })();
+</script>
+<script type="module">
+import {PipecatClient} from 'https://esm.sh/@pipecat-ai/client-js@1';
+import {SmallWebRTCTransport} from 'https://esm.sh/@pipecat-ai/small-webrtc-transport@1';
+window.PipecatClient=PipecatClient;window.SmallWebRTCTransport=SmallWebRTCTransport;
 </script></body></html>

@@ -12,6 +12,14 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
 
+    # Pipecat browser voice providers. Voice mode remains disabled until both
+    # speech services and a conversational model are configured.
+    deepgram_api_key: str = ""
+    elevenlabs_api_key: str = ""
+    elevenlabs_voice_id: str = ""
+    elevenlabs_model: str = "eleven_flash_v2_5"
+    pipecat_voice_url: str = "http://127.0.0.1:7860/start"
+
     # Kept for compatibility with the original Part 1 configuration.
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"

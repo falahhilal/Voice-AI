@@ -1,11 +1,19 @@
 import json
 import logging
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from openai import OpenAI
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import Appointment, CallLog
-from app.services.scheduling import cancel_appointment, SchedulingError
+from app.schemas import AppointmentCreate
+from app.services.scheduling import (
+    cancel_appointment,
+    create_appointment,
+    reschedule_appointment,
+    SchedulingError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +46,10 @@ Do not always use Roman Urdu. Do not translate the customer's language unless as
 
 Return one valid JSON object with keys:
 reply, intent, needs_confirmation, requested_datetime, reason, human_handoff.
-intent must be one of info, confirm, reschedule, cancel, callback, human_handoff, unclear.
+intent must be one of info, confirm, book, reschedule, cancel, callback, human_handoff, unclear.
 requested_datetime must be ISO-8601 or null.
+- Use intent book when the customer wants a new appointment; include an ISO-8601 requested_datetime.
+- Never say the terms "AI" or "help" in a reply.
 """
 
 
@@ -64,11 +74,11 @@ def _fallback(message: str, appointment: Appointment) -> dict:
             reply = f"آپ کی {appointment.service} اپائنٹمنٹ {appointment.appointment_at:%d %b، %I:%M %p} پر ہے۔"
         return {"reply": reply, "intent": "info", "needs_confirmation": False,
                 "requested_datetime": None, "reason": "", "human_handoff": False}
-    reply = ("The AI provider is not responding right now. Please check your Groq/Gemini "
+    reply = ("The conversation provider is not responding right now. Please check your Groq/Gemini "
              "API key, model name, and free-tier quota. You can still test the scheduling "
              "features, but general conversation requires a working LLM key.")
     if not message.isascii():
-        reply = ("اس وقت AI سروس جواب نہیں دے رہی۔ براہِ کرم Groq یا Gemini کی API key، "
+        reply = ("اس وقت گفتگو کی سروس جواب نہیں دے رہی۔ براہِ کرم Groq یا Gemini کی API key، "
                  "model name اور free-tier quota چیک کریں۔")
     return {"reply": reply, "intent": "unclear", "needs_confirmation": False,
             "requested_datetime": None, "reason": "", "human_handoff": False}
@@ -108,6 +118,36 @@ def _history_messages(transcript: str | None) -> list[dict]:
     return messages[-12:]
 
 
+def _latest_pending_action(transcript: str) -> dict | None:
+    marker = "Pending action: "
+    pending = None
+    for line in transcript.splitlines():
+        if line.startswith(marker):
+            try:
+                pending = json.loads(line[len(marker):])
+            except json.JSONDecodeError:
+                pending = None
+    return pending if isinstance(pending, dict) else None
+
+
+def _is_yes(message: str) -> bool:
+    return message.strip().lower() in {
+        "yes", "yes please", "yes, please", "haan", "han", "jee", "ji",
+        "jee haan", "bilkul", "theek hai", "ہاں", "جی", "جی ہاں", "بالکل",
+    }
+
+
+def _is_no(message: str) -> bool:
+    return message.strip().lower() in {"no", "no thanks", "nahin", "nahi", "نہیں", "نہ"}
+
+
+def _appointment_datetime(value: str) -> datetime:
+    requested = datetime.fromisoformat(value)
+    if requested.tzinfo is not None:
+        requested = requested.astimezone(ZoneInfo(settings.business_timezone)).replace(tzinfo=None)
+    return requested
+
+
 def generate_turn(db: Session, appointment_id: int, message: str) -> dict:
     appointment = db.get(Appointment, appointment_id)
     if not appointment:
@@ -125,10 +165,7 @@ def generate_turn(db: Session, appointment_id: int, message: str) -> dict:
 
     previous_transcript = call.transcript or ""
     previous_history = _history_messages(previous_transcript)
-    pending_cancel_confirmation = (
-        "Please confirm cancellation" in previous_transcript
-        or "براہِ کرم تصدیق" in previous_transcript
-    )
+    pending_action = _latest_pending_action(previous_transcript)
 
     appointment_context = {
         "id": appointment.id,
@@ -172,29 +209,83 @@ def generate_turn(db: Session, appointment_id: int, message: str) -> dict:
 
     intent = result.get("intent", "unclear")
     action_result = None
-    affirmative = message.strip().lower() in {
-        "yes", "yes please", "haan", "jee", "jee haan", "bilkul", "ہاں", "جی"
-    }
-    if pending_cancel_confirmation and affirmative and intent in {"cancel", "confirm", "info", "unclear"}:
+    new_booking = None
+    affirmative = _is_yes(message)
+    proposal = pending_action
+    if pending_action and _is_no(message):
+        proposal = None
+        result["reply"] = "Okay, I have not changed the appointment." if message.isascii() else "ٹھیک ہے، اپائنٹمنٹ میں کوئی تبدیلی نہیں کی گئی۔"
+        result["needs_confirmation"] = False
+    elif pending_action and affirmative:
         try:
-            updated = cancel_appointment(
-                db, appointment_id, "Customer explicitly confirmed cancellation"
-            )
-            action_result = {"status": "success", "appointment_status": updated.status}
-            intent = "cancel"
-            result["reply"] = (
-                "Your appointment has been cancelled."
-                if message.isascii() else "آپ کی اپائنٹمنٹ منسوخ کر دی گئی ہے۔"
-            )
+            if pending_action["type"] == "cancel":
+                updated = cancel_appointment(db, appointment_id, "Customer explicitly confirmed cancellation")
+                intent = "cancel"
+                result["reply"] = "Your appointment has been cancelled." if message.isascii() else "آپ کی اپائنٹمنٹ منسوخ کر دی گئی ہے۔"
+            elif pending_action["type"] == "reschedule":
+                updated = reschedule_appointment(db, appointment_id, _appointment_datetime(pending_action["appointment_at"]))
+                intent = "reschedule"
+                result["reply"] = f"Your appointment is now scheduled for {updated.appointment_at:%d %b, %I:%M %p}." if message.isascii() else f"آپ کی اپائنٹمنٹ اب {updated.appointment_at:%d %b، %I:%M %p} پر ہے۔"
+            elif pending_action["type"] == "book":
+                created = create_appointment(db, AppointmentCreate(
+                    customer_name=appointment.customer_name,
+                    phone=appointment.phone,
+                    service=appointment.service,
+                    appointment_at=_appointment_datetime(pending_action["appointment_at"]),
+                    duration_minutes=appointment.duration_minutes,
+                    notes="Booked through appointment conversation",
+                ))
+                updated = created
+                new_booking = created
+                intent = "book"
+                result["reply"] = f"The new appointment is confirmed for {created.appointment_at:%d %b, %I:%M %p}." if message.isascii() else f"نئی اپائنٹمنٹ {created.appointment_at:%d %b، %I:%M %p} کے لیے کنفرم ہے۔"
+            else:
+                updated = None
+            if updated:
+                action_result = {"status": "success", "appointment_status": updated.status, "appointment_id": updated.id}
+                proposal = None
         except SchedulingError as exc:
             action_result = {"status": "error", "message": str(exc)}
+            result["reply"] = str(exc) if message.isascii() else "اپائنٹمنٹ میں تبدیلی نہیں کی جا سکی۔ براہِ کرم دوسرا وقت بتائیں۔"
+            proposal = None
+
+    elif intent in {"cancel", "reschedule", "book"}:
+        requested_datetime = result.get("requested_datetime")
+        if intent == "cancel":
+            proposal = {"type": "cancel"}
+            result["reply"] = "Do you want me to cancel this appointment? Please confirm." if message.isascii() else "کیا آپ یہ اپائنٹمنٹ منسوخ کرنا چاہتے ہیں؟ براہِ کرم تصدیق کریں۔"
+            result["needs_confirmation"] = True
+        elif requested_datetime:
+            try:
+                requested = _appointment_datetime(requested_datetime)
+                if intent == "reschedule":
+                    proposal = {"type": "reschedule", "appointment_at": requested.isoformat()}
+                else:
+                    proposal = {"type": "book", "appointment_at": requested.isoformat()}
+                label = requested.strftime("%d %b, %I:%M %p")
+                result["reply"] = (f"Please confirm that I should {'move' if intent == 'reschedule' else 'book'} the appointment for {label}." if message.isascii()
+                                   else f"کیا آپ تصدیق کرتے ہیں کہ اپائنٹمنٹ {label} کے لیے {'منتقل' if intent == 'reschedule' else 'بک'} کی جائے؟")
+                result["needs_confirmation"] = True
+            except (TypeError, ValueError):
+                proposal = None
+                result["reply"] = "Please provide a valid date and time." if message.isascii() else "براہِ کرم درست تاریخ اور وقت بتائیں۔"
+        else:
+            proposal = None
 
     reply = result.get("reply", "Could you please say that again?")
-    call.transcript = (previous_transcript + f"\nCustomer: {message}\nAgent: {reply}").strip()
+    marker = json.dumps(proposal, ensure_ascii=False) if proposal else "null"
+    call.transcript = (previous_transcript + f"\nCustomer: {message}\nAgent: {reply}\nPending action: {marker}").strip()
+    if new_booking:
+        db.add(CallLog(
+            appointment_id=new_booking.id,
+            customer_name=new_booking.customer_name,
+            outcome="booked",
+            transcript=f"Customer: {message}\nAgent: {reply}\nPending action: null",
+        ))
     if result.get("human_handoff"):
         call.outcome = "human_handoff"
     elif action_result and action_result.get("status") == "success":
-        call.outcome = "cancelled"
+        call.outcome = {"cancel": "cancelled", "reschedule": "rescheduled", "book": "booked"}.get(intent, call.outcome)
 
     db.commit()
     db.refresh(appointment)

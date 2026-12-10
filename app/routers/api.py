@@ -114,9 +114,13 @@ def voice_config():
         active_provider = "openai"
     else:
         active_provider = "local fallback"
+    speech_configured = bool(settings.deepgram_api_key and settings.elevenlabs_api_key and settings.elevenlabs_voice_id)
     return {
         "llm_provider": active_provider,
         "llm_configured": active_provider != "local fallback",
-        "browser_voice": "Web Speech API",
-        "voice_note": "Speech recognition and speech synthesis depend on browser and device support.",
+        "voice_configured": speech_configured and active_provider != "local fallback",
+        "deepgram_configured": bool(settings.deepgram_api_key),
+        "elevenlabs_configured": bool(settings.elevenlabs_api_key and settings.elevenlabs_voice_id),
+        "voice_url": settings.pipecat_voice_url,
+        "voice_note": "Pipecat SmallWebRTC voice requires Deepgram, ElevenLabs, and a configured Groq or Gemini provider.",
     }
